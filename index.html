@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Batalla Naval</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #0b1e33; color: #fff; text-align: center; margin: 0; padding: 16px; }
+  #mensaje { font-size: 1.15rem; min-height: 3em; }
+  .tableros { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; }
+  .zona { width: min(92vw, 380px); }
+  .tablero { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
+  .casilla { aspect-ratio: 1; padding: 0; border: 0; border-radius: 3px; background: #1d6fa5; color: #fff; font-size: 1rem; }
+  #enemigo .casilla:not(:disabled) { cursor: crosshair; }
+  #enemigo .casilla:not(:disabled):hover { background: #3a9bd9; }
+  .barco { background: #8a939c; }
+  .agua { background: #0f3d5c; }
+  .tocado { background: #e8761e; }
+  .hundido { background: #b3261e; }
+  .botones button { font-size: 1rem; padding: 10px 18px; margin: 4px; border: 0; border-radius: 6px; cursor: pointer; }
+  .botones button:disabled { opacity: .4; cursor: default; }
+  [hidden] { display: none !important; }
+  .pantalla { position: fixed; inset: 0; background: #0b1e33; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+  .pantalla button { width: 220px; }
+  .pantalla button, .botones button { font-size: 1rem; padding: 12px 18px; border: 0; border-radius: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+  <div id="inicio" class="pantalla">
+    <h1>⚓ Batalla Naval</h1>
+    <p>Hunde la flota enemiga antes de que hunda la tuya.</p>
+    <button id="jugar">▶ Jugar</button>
+  </div>
+
+  <div id="juego" hidden>
+  <h1>⚓ Batalla Naval</h1>
+  <p id="mensaje" aria-live="polite"></p>
+  <div class="botones">
+    <button id="mezclar">Mover mis barcos</button>
+    <button id="nuevo">Nueva partida</button>
+    <button id="pausar">⏸ Pausar</button>
+    <button id="salir">Salir</button>
+  </div>
+  <div class="tableros">
+    <div class="zona"><h2>Tu flota</h2><div id="jugador" class="tablero"></div></div>
+    <div class="zona"><h2>Enemigo</h2><div id="enemigo" class="tablero"></div></div>
+  </div>
+  </div>
+
+  <div id="pausa" class="pantalla" role="dialog" aria-label="Juego en pausa" hidden>
+    <h2>Juego en pausa</h2>
+    <button id="continuar">▶ Continuar</button>
+    <button id="salirPausa">Salir al inicio</button>
+  </div>
+
+<script>
+const N = 10;
+const TAMANOS = [5, 4, 3, 3, 2];
+const $ = id => document.getElementById(id);
+
+let jugador, enemigo, turnoJugador, terminado, objetivos, empezado, espera;
+
+const azar = n => Math.floor(Math.random() * n);
+
+function crearFlota() {
+  const barcos = [], ocupadas = new Set();
+  for (const tam of TAMANOS) {
+    let celdas;
+    do {
+      const horizontal = Math.random() < 0.5;
+      const f = azar(horizontal ? N : N - tam + 1);
+      const c = azar(horizontal ? N - tam + 1 : N);
+      celdas = Array.from({ length: tam }, (_, i) =>
+        horizontal ? f * N + c + i : (f + i) * N + c);
+    } while (celdas.some(x => ocupadas.has(x)));
+    celdas.forEach(x => ocupadas.add(x));
+    barcos.push(celdas);
+  }
+  return { barcos, disparos: new Set() };
+}
+
+function dibujar(id, flota, esEnemigo) {
+  const tablero = $(id);
+  tablero.innerHTML = "";
+  for (let i = 0; i < N * N; i++) {
+    const b = document.createElement("button");
+    b.className = "casilla";
+    b.setAttribute("aria-label", `Fila ${Math.floor(i / N) + 1}, columna ${i % N + 1}`);
+    const barco = flota.barcos.find(s => s.includes(i));
+    if (flota.disparos.has(i)) {
+      if (!barco) { b.classList.add("agua"); b.textContent = "•"; }
+      else {
+        const hundido = barco.every(x => flota.disparos.has(x));
+        b.classList.add(hundido ? "hundido" : "tocado");
+        b.textContent = "✕";
+      }
+    } else if (barco && (!esEnemigo || terminado)) {
+      b.classList.add("barco");
+    }
+    b.disabled = !esEnemigo || terminado || !turnoJugador || flota.disparos.has(i);
+    if (esEnemigo) b.onclick = () => disparar(i);
+    tablero.appendChild(b);
+  }
+}
+
+function actualizar() {
+  dibujar("jugador", jugador, false);
+  dibujar("enemigo", enemigo, true);
+  $("mezclar").disabled = empezado;
+}
+
+function atacar(flota, i) {
+  flota.disparos.add(i);
+  const barco = flota.barcos.find(s => s.includes(i));
+  if (!barco) return "agua";
+  return barco.every(x => flota.disparos.has(x)) ? "hundido" : "tocado";
+}
+
+const derrotada = flota => flota.barcos.every(s => s.every(x => flota.disparos.has(x)));
+
+function disparar(i) {
+  if (terminado || !turnoJugador || enemigo.disparos.has(i)) return;
+  empezado = true;
+  const r = atacar(enemigo, i);
+  if (derrotada(enemigo)) return fin("🏆 ¡Ganaste! Hundiste toda la flota enemiga.");
+  turnoJugador = false;
+  $("mensaje").textContent = `Tu disparo: ${r.toUpperCase()}. Turno del enemigo...`;
+  actualizar();
+  programarEnemigo();
+}
+
+function programarEnemigo() {
+  clearTimeout(espera);
+  espera = setTimeout(turnoEnemigo, 800);
+}
+
+function turnoEnemigo() {
+  // Primero prueba las casillas vecinas a un acierto
+  let i;
+  while (objetivos.length && i === undefined) {
+    const x = objetivos.pop();
+    if (!jugador.disparos.has(x)) i = x;
+  }
+  if (i === undefined) {
+    do { i = azar(N * N); } while (jugador.disparos.has(i));
+  }
+  const r = atacar(jugador, i);
+  if (r !== "agua") {
+    const f = Math.floor(i / N), c = i % N;
+    if (f > 0) objetivos.push(i - N);
+    if (f < N - 1) objetivos.push(i + N);
+    if (c > 0) objetivos.push(i - 1);
+    if (c < N - 1) objetivos.push(i + 1);
+  }
+  if (derrotada(jugador)) return fin("💥 Perdiste. El enemigo hundió tu flota.");
+  turnoJugador = true;
+  $("mensaje").textContent = `El enemigo disparó: ${r.toUpperCase()}. ¡Tu turno!`;
+  actualizar();
+}
+
+function fin(texto) {
+  terminado = true;
+  $("mensaje").textContent = texto;
+  actualizar();
+}
+
+function nuevaPartida() {
+  clearTimeout(espera);
+  jugador = crearFlota();
+  enemigo = crearFlota();
+  turnoJugador = true;
+  terminado = false;
+  empezado = false;
+  objetivos = [];
+  $("mensaje").textContent = "Haz clic en el tablero enemigo para disparar.";
+  actualizar();
+}
+
+$("nuevo").onclick = nuevaPartida;
+$("mezclar").onclick = () => { jugador = crearFlota(); actualizar(); };
+
+function pausar() {
+  clearTimeout(espera);
+  $("juego").hidden = true;
+  $("pausa").hidden = false;
+  $("continuar").focus();
+}
+
+function continuar() {
+  $("pausa").hidden = true;
+  $("juego").hidden = false;
+  if (!terminado && !turnoJugador) programarEnemigo();
+}
+
+function salir() {
+  clearTimeout(espera);
+  $("juego").hidden = true;
+  $("pausa").hidden = true;
+  $("inicio").hidden = false;
+}
+
+$("jugar").onclick = () => {
+  $("inicio").hidden = true;
+  $("juego").hidden = false;
+  nuevaPartida();
+};
+$("pausar").onclick = pausar;
+$("continuar").onclick = continuar;
+$("salir").onclick = salir;
+$("salirPausa").onclick = salir;
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !$("inicio").hidden) return;
+  $("pausa").hidden ? pausar() : continuar();
+});
+</script>
+</body>
+</html>
